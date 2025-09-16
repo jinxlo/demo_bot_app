@@ -11,19 +11,17 @@ export default function Home() {
   const [profileName, setProfileName] = useState('Demo not created');
   const [profileMeta, setProfileMeta] = useState('Enter a handle/URL and press Generate.');
   const [pfp, setPfp] = useState('IG');
+  const [kb, setKb] = useState<any[]>([]);
 
   const igRef = useRef<HTMLInputElement>(null);
   const urlRef = useRef<HTMLInputElement>(null);
   const chatInputRef = useRef<HTMLInputElement>(null);
   const chatBodyRef = useRef<HTMLDivElement>(null);
-
   const stepsRef = useRef<(HTMLDivElement | null)[]>([]);
 
   useEffect(() => {
     stepsRef.current = ['s1', 's2', 's3', 's4', 's5'].map(id => document.getElementById(id) as HTMLDivElement);
   }, []);
-
-  let KB: any[] = [];
 
   function markStep(i: number, state = 'done') {
     stepsRef.current[i]?.classList.add(state);
@@ -39,11 +37,24 @@ export default function Home() {
   }
 
   function setProfileCard(handle: string | null, site: string | null) {
-    setProfileName(handle ? '@' + handle.replace(/^@/, '') : (new URL(site!)).hostname);
+    if (handle) {
+      setProfileName('@' + handle.replace(/^@/, ''));
+      setPfp(handle.replace(/^@/, '').slice(0, 2).toUpperCase());
+    } else if (site) {
+      try {
+        const url = new URL(site);
+        setProfileName(url.hostname);
+        setPfp('WB');
+      } catch (error) {
+        console.error("Invalid URL:", site);
+        setProfileName("Invalid URL");
+        setPfp("ER");
+      }
+    }
+
     setProfileMeta(
       [handle ? 'Instagram' : null, site ? 'Website' : null].filter(Boolean).join(' • ') + ' · One‑shot training'
     );
-    setPfp(handle ? handle.replace(/^@/, '').slice(0, 2).toUpperCase() : 'WB');
   }
 
   function addMsg(text: string, who = 'bot', sources: any[] = []) {
@@ -62,7 +73,7 @@ export default function Home() {
 
   function retrieve(query: string, k = 5) {
     const q = tokenize(query);
-    const scores = KB.map((doc, idx) => {
+    const scores = kb.map((doc, idx) => {
       const t = tokenize(doc.text);
       const setT = new Set(t);
       let overlap = 0;
@@ -75,7 +86,7 @@ export default function Home() {
       return { idx, score };
     });
     scores.sort((a, b) => b.score - a.score);
-    return scores.slice(0, k).map(s => KB[s.idx]).filter(d => d && d.text);
+    return scores.slice(0, k).map(s => kb[s.idx]).filter(d => d && d.text);
   }
 
   function composeAnswer(question: string) {
@@ -100,47 +111,40 @@ export default function Home() {
     return { answer, sources };
   }
 
-  function simulateIngest(handle: string | null, site: string | null) {
-    const now = new Date().toISOString();
-    const chunks: any[] = [];
-    if (handle) {
-      chunks.push({ text: "BIO: We’re Damasco Tecno — electronics & appliances. Hours: Mon–Sat 9:00–18:00. Delivery & in‑store pickup available. WhatsApp: +58 000‑0000.", source_url: "https://instagram.com/" + handle.replace(/^@/, ''), source_type: "bio", ts: now });
-      chunks.push({ text: "POST 2025-07-12 — Weekend promo: 30% off selected items. Visit our stores or DM us for details.", source_url: "https://instagram.com/p/ABC", source_type: "ig_post", ts: "2025-07-12T12:00:00Z" });
-      chunks.push({ text: "POST 2025-04-01 — We deliver nationwide. Same‑day in Caracas before 1pm.", source_url: "https://instagram.com/p/DEF", source_type: "ig_post", ts: "2025-04-01T09:00:00Z" });
-    }
-    if (site) {
-      const u = new URL(site);
-      chunks.push({ text: "CONTACT: Main store — Av. Principal, Caracas. Phone: +58 555‑1212. Email: info@" + u.hostname, source_url: site + "/contact", source_type: "page", ts: now });
-      chunks.push({ text: "FAQ: Pickup available at all branches. Delivery partners: MRW & local courier. Orders before 3pm ship same day.", source_url: site + "/faq", source_type: "page", ts: now });
-    }
-    return chunks;
-  }
-
   async function handleStart() {
     resetSteps();
     const ig = igRef.current?.value.trim();
     const site = urlRef.current?.value.trim();
     if (!ig && !site) {
-      setStatus('<span class="error">Please enter an Instagram handle or a Website URL.</span>');
+      setStatus('Please enter an Instagram handle or a Website URL.');
       markStep(0, 'warn');
       return;
     }
-    setDemoId(randomId());
+    const newDemoId = randomId();
+    setDemoId(newDemoId);
     setStatus('Validating…');
     markStep(0);
     setTimeout(() => {
       setStatus('Collecting public content…');
       markStep(1);
-      setProfileCard(ig || 'demo', site || '');
+      setProfileCard(ig || null, site || null);
       setTimeout(() => {
         setStatus('Extracting key facts (hours, delivery, locations)…');
         markStep(2);
-        setTimeout(() => {
-          KB = simulateIngest(ig || 'damascotecno', site || '');
-          setStatus('<span class="success">Training small knowledge base…</span>');
+        setTimeout(async () => {
+          const res = await fetch('http://localhost:3001/api/ingest', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ handle: ig, site }),
+          });
+          const { chunks } = await res.json();
+          setKb(chunks);
+          setStatus('Training small knowledge base…');
           markStep(3);
           setTimeout(() => {
-            setStatus(`<span class="success">Ready · Demo ID ${demoId}</span>`);
+            setStatus(`Ready · Demo ID ${newDemoId}`);
             markStep(4);
             setChatInputDisabled(false);
             setSendButtonDisabled(false);
@@ -211,7 +215,7 @@ export default function Home() {
               <div className="step" id="s4">④ Train demo</div>
               <div className="step" id="s5">⑤ Ready</div>
             </div>
-            <div className="status" id="status" dangerouslySetInnerHTML={{ __html: status }}></div>
+            <div className="status" id="status">{status}</div>
           </div>
         </section>
 
